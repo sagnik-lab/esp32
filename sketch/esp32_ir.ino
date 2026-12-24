@@ -9,18 +9,21 @@
  *   IRremoteESP8266  by crankyoldgit  (includes IRrecv, IRsend, IRutils)
  *
  * Commands (type in Serial Monitor, 115200 baud, newline ending):
- *   receive <button_name>        - learn a new button (needs 5 matching presses)
+ *   receive <button_name>        - learn a new button (3 presses, needs 2 of 3 matching)
  *   list                         - list all saved buttons
- *   edit <button_name>           - re-learn an existing button (same 5-press flow)
- *   rm <button_name>             - delete a saved button
+ *   edit <button_name>           - re-learn an existing button (same 3-press flow)
+ *   delete <button_name>         - delete a saved button
+ *   press <button_name>          - send a single button once, immediately
  *   run loop <b1> <d1>ms <b2> <d2>ms ...   - send buttons in sequence, repeat forever
  *   run once <b1> <d1>ms ...               - send sequence one time
- *   run <N> times <b1> <d1>ms ...          - send sequence N times
+ *   run <N>times <b1> <d1>ms ...           - send sequence N times (no space before "times")
  *   stop                         - stop a running loop
  *
  * Example:
  *   receive power
+ *   press power
  *   run once power 500ms volup 500ms voldown
+ *   run 5times ok 100ms prev 100ms
  */
 
 #include <Arduino.h>
@@ -43,8 +46,8 @@ decode_results results;
 
 const char* NS_BUTTONS = "irbtns";       // Preferences namespace
 const unsigned long RECEIVE_TIMEOUT_MS = 20000; // 20s idle abort
-const int REQUIRED_PRESSES = 5;
-const int REQUIRED_MATCHES = 3; // minimum presses (out of REQUIRED_PRESSES) that must agree to save
+const int REQUIRED_PRESSES = 3;
+const int REQUIRED_MATCHES = 2; // minimum presses (out of REQUIRED_PRESSES) that must agree to save
 
 // ---------------- Button data model ----------------
 // A captured IR signal is either:
@@ -191,8 +194,15 @@ void handleLine(String line) {
     } else {
       startReceive(name, true);
     }
-  } else if (cmd == "rm" && tok.size() >= 2) {
+  } else if (cmd == "delete" && tok.size() >= 2) {
     rmButton(tok[1]);
+  } else if (cmd == "press" && tok.size() >= 2) {
+    String bname = tok[1];
+    if (!buttonExists(bname)) {
+      Serial.println("[Error] Unknown button '" + bname + "'.");
+    } else {
+      sendButton(bname);
+    }
   } else if (cmd == "list") {
     listButtons();
   } else if (cmd == "stop") {
@@ -203,7 +213,7 @@ void handleLine(String line) {
       Serial.println(F("[Run] Nothing is running."));
     }
   } else if (cmd == "run" && tok.size() >= 2) {
-    // run loop <...> | run once <...> | run <N> times <...>
+    // run loop <...> | run once <...> | run <N>times <...>  (N and "times" as ONE token, no space)
     int repeatCount = -1;
     size_t seqStart = 2;
     String second = tok[1];
@@ -215,17 +225,21 @@ void handleLine(String line) {
     } else if (second == "once") {
       repeatCount = 1;
       seqStart = 2;
-    } else if (second.toInt() > 0 && tok.size() >= 3) {
-      String third = tok[2];
-      third.toLowerCase();
-      if (third == "times" || third == "time") {
-        repeatCount = second.toInt();
-        seqStart = 3;
+    } else {
+      // look for "<N>times" or "<N>time" glued together, e.g. "5times"
+      int idx = second.indexOf("times");
+      if (idx < 0) idx = second.indexOf("time");
+      if (idx > 0) {
+        String numPart = second.substring(0, idx);
+        if (numPart.toInt() > 0) {
+          repeatCount = numPart.toInt();
+          seqStart = 2;
+        }
       }
     }
 
     if (repeatCount < 0) {
-      Serial.println(F("[Error] Usage: run loop|once|<N> times <button> <delay>ms <button> <delay>ms ..."));
+      Serial.println(F("[Error] Usage: run loop|once|<N>times <button> <delay>ms <button> <delay>ms ..."));
       printPrompt();
       return;
     }
@@ -260,7 +274,7 @@ void handleLine(String line) {
     }
   } else {
     Serial.println("[Error] Unknown command: '" + line + "'");
-    Serial.println(F("Commands: receive <name> | edit <name> | rm <name> | list | run loop/once/<N> times <b1> <d1>ms ... | stop"));
+    Serial.println(F("Commands: receive <name> | edit <name> | delete <name> | press <name> | list | run loop/once/<N>times <b1> <d1>ms ... | stop"));
   }
 
   printPrompt();
@@ -277,7 +291,7 @@ void startReceive(String name, bool isEdit) {
   lastPressMillis = millis();
   irrecv.resume();
   Serial.println("Esp32 Receiving " + name + " ...");
-  Serial.println(F("Press the remote button 5 times. (20s timeout between presses aborts.)"));
+  Serial.println(F("Press the remote button 3 times. (20s timeout between presses aborts.)"));
 }
 
 void abortReceive(const char* reason) {
@@ -368,12 +382,17 @@ void pollReceive() {
         Serial.print(pendingButtonName);
         Serial.print(F(" Saved Successfully. ("));
         Serial.print(agreement);
-        Serial.println(F("/5 presses matched)"));
+        Serial.print(F("/"));
+        Serial.print(REQUIRED_PRESSES);
+        Serial.println(F(" presses matched)"));
       } else {
         Serial.print(F("[Error] Only "));
         Serial.print(agreement);
-        Serial.println(F("/5 presses matched (need at least 3). Button NOT saved. Try 'receive "
-                          "<name>' again."));
+        Serial.print(F("/"));
+        Serial.print(REQUIRED_PRESSES);
+        Serial.print(F(" presses matched (need at least "));
+        Serial.print(REQUIRED_MATCHES);
+        Serial.println(F("). Button NOT saved. Try 'receive <name>' again."));
       }
 
       mode = Mode::IDLE;
