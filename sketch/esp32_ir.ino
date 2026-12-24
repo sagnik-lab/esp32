@@ -44,6 +44,7 @@ decode_results results;
 const char* NS_BUTTONS = "irbtns";       // Preferences namespace
 const unsigned long RECEIVE_TIMEOUT_MS = 20000; // 20s idle abort
 const int REQUIRED_PRESSES = 5;
+const int REQUIRED_MATCHES = 3; // minimum presses (out of REQUIRED_PRESSES) that must agree to save
 
 // ---------------- Button data model ----------------
 // A captured IR signal is either:
@@ -345,9 +346,36 @@ void pollReceive() {
     irrecv.resume();
 
     if (pressCount >= REQUIRED_PRESSES) {
-      // Save the final (5th) capture as canonical
-      saveButton(pendingButtonName, pressBuffer[REQUIRED_PRESSES - 1]);
-      Serial.println(pendingButtonName + " Saved Successfully.");
+      // Find which press has the most matches among the other 4 ("majority" signal)
+      int bestIdx = -1;
+      int bestMatchCount = -1;
+      for (int i = 0; i < REQUIRED_PRESSES; i++) {
+        int matches = 0;
+        for (int j = 0; j < REQUIRED_PRESSES; j++) {
+          if (i == j) continue;
+          if (capturesMatch(pressBuffer[i], pressBuffer[j])) matches++;
+        }
+        if (matches > bestMatchCount) {
+          bestMatchCount = matches;
+          bestIdx = i;
+        }
+      }
+      // bestMatchCount counts *other* presses matching bestIdx; +1 includes itself
+      int agreement = bestMatchCount + 1;
+
+      if (agreement >= REQUIRED_MATCHES) {
+        saveButton(pendingButtonName, pressBuffer[bestIdx]);
+        Serial.print(pendingButtonName);
+        Serial.print(F(" Saved Successfully. ("));
+        Serial.print(agreement);
+        Serial.println(F("/5 presses matched)"));
+      } else {
+        Serial.print(F("[Error] Only "));
+        Serial.print(agreement);
+        Serial.println(F("/5 presses matched (need at least 3). Button NOT saved. Try 'receive "
+                          "<name>' again."));
+      }
+
       mode = Mode::IDLE;
       pressCount = 0;
       pendingButtonName = "";
