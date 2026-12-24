@@ -48,6 +48,7 @@ const char* NS_BUTTONS = "irbtns";       // Preferences namespace
 const unsigned long RECEIVE_TIMEOUT_MS = 20000; // 20s idle abort
 const int REQUIRED_PRESSES = 3;
 const int REQUIRED_MATCHES = 2; // minimum presses (out of REQUIRED_PRESSES) that must agree to save
+const unsigned long IR_PRESS_DEBOUNCE_MS = 400; // quiet time required before another physical press
 
 // ---------------- Button data model ----------------
 // A captured IR signal is either:
@@ -72,6 +73,8 @@ String pendingButtonName = "";
 CapturedSignal pressBuffer[REQUIRED_PRESSES];
 int pressCount = 0;
 unsigned long lastPressMillis = 0;
+unsigned long lastIRActivityMillis = 0;
+bool hasAcceptedIRPress = false;
 
 // run/loop sending state
 struct SendStep {
@@ -111,7 +114,8 @@ void setup() {
 
   Serial.println();
   Serial.println(F("=== ESP32 Universal IR Transceiver Ready ==="));
-  Serial.println(F("Type a command. e.g.  receive power"));
+  Serial.println(F("Type commands. e.g. "));
+  Serial.println(F("receive <name> | edit <name> | delete <name> | press <name> | list | run loop/once/<N>times <b1> <d1>ms ... | stop"));
   printPrompt();
 }
 
@@ -289,6 +293,8 @@ void startReceive(String name, bool isEdit) {
   pressCount = 0;
   mode = Mode::RECEIVING;
   lastPressMillis = millis();
+  lastIRActivityMillis = 0;
+  hasAcceptedIRPress = false;
   irrecv.resume();
   Serial.println("Esp32 Receiving " + name + " ...");
   Serial.println(F("Press the remote button 3 times. (20s timeout between presses aborts.)"));
@@ -300,6 +306,8 @@ void abortReceive(const char* reason) {
   mode = Mode::IDLE;
   pendingButtonName = "";
   pressCount = 0;
+  hasAcceptedIRPress = false;
+  lastIRActivityMillis = 0;
 }
 
 const char* ordinal(int n) {
@@ -322,6 +330,24 @@ void pollReceive() {
   }
 
   if (irrecv.decode(&results)) {
+    unsigned long now = millis();
+
+    // Treat closely spaced IR frames as one physical button press.
+    // Repeat frames received while the remote button is held keep extending
+    // the quiet-time window, so they cannot be counted as extra presses.
+    bool isNewPhysicalPress =
+        !hasAcceptedIRPress ||
+        (now - lastIRActivityMillis >= IR_PRESS_DEBOUNCE_MS);
+
+    lastIRActivityMillis = now;
+    irrecv.resume();
+
+    if (!isNewPhysicalPress) {
+      return; // Ignore repeat frames from the same physical press.
+    }
+
+    hasAcceptedIRPress = true;
+
     CapturedSignal sig;
     if (results.decode_type != decode_type_t::UNKNOWN && results.bits > 0) {
       sig.isRaw = false;
@@ -356,8 +382,6 @@ void pollReceive() {
       Serial.print(ordinal(pressCount - 1));
       Serial.println(" one");
     }
-
-    irrecv.resume();
 
     if (pressCount >= REQUIRED_PRESSES) {
       // Find which press has the most matches among the other 4 ("majority" signal)
@@ -398,6 +422,8 @@ void pollReceive() {
       mode = Mode::IDLE;
       pressCount = 0;
       pendingButtonName = "";
+      hasAcceptedIRPress = false;
+      lastIRActivityMillis = 0;
       printPrompt();
     }
   }
