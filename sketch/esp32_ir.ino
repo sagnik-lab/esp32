@@ -31,8 +31,8 @@
 #include <IRac.h>
 
 // ---------------- Pin configuration ----------------
-const uint16_t IR_RECV_PIN = 5;   // signal pin of the 3-pin IR receiver
-const uint16_t IR_SEND_PIN = 4;    // IR LED (base of driver transistor, or direct w/ resistor)
+const uint16_t IR_RECV_PIN = 4;   // signal pin of the 3-pin IR receiver
+const uint16_t IR_SEND_PIN = 5;    // IR LED (base of driver transistor, or direct w/ resistor)
 
 // ---------------- Globals ----------------
 IRrecv irrecv(IR_RECV_PIN, 1200, 15, true); // bufsize, timeout(ms), save buffer
